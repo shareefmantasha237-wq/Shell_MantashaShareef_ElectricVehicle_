@@ -1,0 +1,612 @@
+# app.py
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import joblib
+from sklearn.preprocessing import LabelEncoder
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+# Page configuration
+st.set_page_config(
+    page_title="EV Range Predictor",
+    page_icon="🔋",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Custom CSS
+st.markdown("""
+<style>
+    .main-header {
+        font-size: 3rem;
+        color: #1f77b4;
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    .prediction-box {
+        background-color: #f0f2f6;
+        padding: 2rem;
+        border-radius: 10px;
+        border-left: 5px solid #1f77b4;
+    }
+    .metric-box {
+        background-color: #ffffff;
+        padding: 1rem;
+        border-radius: 10px;
+        border: 1px solid #ddd;
+        text-align: center;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+class EVRangePredictor:
+    def __init__(self):
+        self.model_data = None
+        self.df = None
+        self.load_data()
+        self.load_model()
+    
+    def load_data(self):
+        """Load and preprocess the EV dataset"""
+        try:
+            self.df = pd.read_csv('electric_vehicles_spec_2025.csv')
+            # Basic preprocessing for visualization
+            self.df = self.df.dropna(subset=['range_km', 'battery_capacity_kWh', 'efficiency_wh_per_km'])
+        except Exception as e:
+            st.error(f"Error loading data: {e}")
+    
+    def load_model(self):
+        """Load the trained model"""
+        try:
+            self.model_data = joblib.load('ev_range_predictor.pkl')
+        except FileNotFoundError:
+            st.warning("Model file not found. Please train the model first using the training script.")
+            self.model_data = None
+    
+    def predict_range(self, input_features):
+        """Make range prediction"""
+        if self.model_data is None:
+            return None
+        
+        model = self.model_data['model']
+        scaler = self.model_data['scaler']
+        feature_names = self.model_data['feature_names']
+        
+        # Create input array in correct order
+        input_array = np.array([[input_features[feature] for feature in feature_names]])
+        
+        # Scale if using Linear Regression
+        if hasattr(model, 'coef_'):  # Linear model
+            input_scaled = scaler.transform(input_array)
+            prediction = model.predict(input_scaled)[0]
+        else:  # Tree-based model
+            prediction = model.predict(input_array)[0]
+        
+        return prediction
+
+def main():
+    # Initialize predictor
+    predictor = EVRangePredictor()
+    
+    # Header
+    st.markdown('<h1 class="main-header">🔋 Electric Vehicle Range Predictor</h1>', unsafe_allow_html=True)
+    
+    # Sidebar
+    st.sidebar.title("Navigation")
+    app_mode = st.sidebar.selectbox(
+        "Choose App Mode",
+        ["🏠 Home", "🔮 Range Prediction", "📊 Data Explorer", "📈 Model Insights", "🚗 EV Comparison"]
+    )
+    
+    if app_mode == "🏠 Home":
+        show_home_page(predictor)
+    elif app_mode == "🔮 Range Prediction":
+        show_prediction_page(predictor)
+    elif app_mode == "📊 Data Explorer":
+        show_data_explorer(predictor)
+    elif app_mode == "📈 Model Insights":
+        show_model_insights(predictor)
+    elif app_mode == "🚗 EV Comparison":
+        show_comparison_page(predictor)
+
+def show_home_page(predictor):
+    """Home page with overview"""
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        st.markdown("""
+        ## Welcome to EV Range Predictor!
+        
+        This application helps you predict the driving range of electric vehicles 
+        based on their technical specifications and performance characteristics.
+        
+        ### Features:
+        - 🔮 **Range Prediction**: Predict EV range based on specifications
+        - 📊 **Data Explorer**: Explore the EV dataset with interactive visualizations
+        - 📈 **Model Insights**: Understand how different factors affect range
+        - 🚗 **EV Comparison**: Compare different electric vehicles
+        
+        ### How to Use:
+        1. Navigate to **Range Prediction** to get custom range estimates
+        2. Explore the dataset in **Data Explorer**
+        3. Compare different models in **EV Comparison**
+        """)
+    
+    with col2:
+        st.image("https://images.unsplash.com/photo-1593941707882-a5bba5331b2f?w=400", 
+                caption="Electric Vehicle", use_column_width=True)
+    
+    # Quick stats
+    if predictor.df is not None:
+        st.markdown("---")
+        col1, col2, col3, col4 = st.columns(4)
+        
+        with col1:
+            st.metric("Total EVs", len(predictor.df))
+        with col2:
+            st.metric("Average Range", f"{predictor.df['range_km'].mean():.0f} km")
+        with col3:
+            st.metric("Average Battery", f"{predictor.df['battery_capacity_kWh'].mean():.1f} kWh")
+        with col4:
+            st.metric("Brands", predictor.df['brand'].nunique())
+
+def show_prediction_page(predictor):
+    """Range prediction page"""
+    st.header("🔮 EV Range Prediction")
+    
+    if predictor.model_data is None:
+        st.warning("Please train the model first using the training script.")
+        return
+    
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        # Input form
+        with st.form("prediction_form"):
+            st.subheader("Vehicle Specifications")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                battery_capacity = st.slider(
+                    "Battery Capacity (kWh)",
+                    min_value=20.0,
+                    max_value=150.0,
+                    value=75.0,
+                    step=5.0
+                )
+                
+                efficiency = st.slider(
+                    "Efficiency (Wh/km)",
+                    min_value=100,
+                    max_value=300,
+                    value=160,
+                    step=10
+                )
+                
+                torque = st.slider(
+                    "Torque (Nm)",
+                    min_value=100,
+                    max_value=1200,
+                    value=500,
+                    step=50
+                )
+            
+            with col2:
+                top_speed = st.slider(
+                    "Top Speed (km/h)",
+                    min_value=100,
+                    max_value=350,
+                    value=180,
+                    step=10
+                )
+                
+                acceleration = st.slider(
+                    "0-100 km/h Acceleration (s)",
+                    min_value=2.0,
+                    max_value=15.0,
+                    value=6.5,
+                    step=0.5
+                )
+                
+                fast_charging = st.slider(
+                    "Fast Charging Power (kW)",
+                    min_value=20,
+                    max_value=350,
+                    value=120,
+                    step=10
+                )
+            
+            # Categorical inputs
+            col1, col2, col3 = st.columns(3)
+            
+            with col1:
+                drivetrain = st.selectbox(
+                    "Drivetrain",
+                    ["FWD", "RWD", "AWD"]
+                )
+            
+            with col2:
+                segment = st.selectbox(
+                    "Vehicle Segment",
+                    ["A - Mini", "B - Compact", "C - Medium", "D - Large", "E - Executive", 
+                     "F - Luxury", "JB - Compact", "JC - Medium", "JD - Large", "JE - Executive", "JF - Luxury"]
+                )
+            
+            with col3:
+                body_type = st.selectbox(
+                    "Body Type",
+                    ["Hatchback", "Sedan", "SUV", "Station/Estate", "Liftback Sedan", "Coupe", "Cabriolet"]
+                )
+            
+            # Environmental factors
+            st.subheader("Environmental Factors")
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                temperature = st.slider(
+                    "Temperature (°C)",
+                    min_value=-10,
+                    max_value=40,
+                    value=20,
+                    step=5
+                )
+            
+            with col2:
+                driving_style = st.select_slider(
+                    "Driving Style",
+                    options=["Eco", "Normal", "Sport"]
+                )
+            
+            submitted = st.form_submit_button("Predict Range")
+        
+        if submitted:
+            # Prepare input features
+            input_features = {
+                'battery_capacity_kWh': battery_capacity,
+                'efficiency_wh_per_km': efficiency,
+                'torque_nm': torque,
+                'top_speed_kmh': top_speed,
+                'acceleration_0_100_s': acceleration,
+                'fast_charging_power_kw_dc': fast_charging,
+                'drivetrain_encoded': {"FWD": 0, "RWD": 1, "AWD": 2}[drivetrain],
+                'segment_encoded': {
+                    "A - Mini": 0, "B - Compact": 1, "C - Medium": 2, "D - Large": 3,
+                    "E - Executive": 4, "F - Luxury": 5, "JB - Compact": 6, "JC - Medium": 7,
+                    "JD - Large": 8, "JE - Executive": 9, "JF - Luxury": 10
+                }[segment],
+                'car_body_type_encoded': {
+                    "Hatchback": 0, "Sedan": 1, "SUV": 2, "Station/Estate": 3,
+                    "Liftback Sedan": 4, "Coupe": 5, "Cabriolet": 6
+                }[body_type],
+                'battery_to_range_ratio': 5.0  # Default value, will be calculated
+            }
+            
+            # Calculate battery to range ratio
+            input_features['battery_to_range_ratio'] = (battery_capacity * 1000) / efficiency
+            
+            # Make prediction
+            prediction = predictor.predict_range(input_features)
+            
+            if prediction is not None:
+                # Apply environmental adjustments
+                temp_adjustment = 1.0
+                if temperature < 0:
+                    temp_adjustment = 0.7  # 30% reduction in cold weather
+                elif temperature > 30:
+                    temp_adjustment = 0.9  # 10% reduction in hot weather
+                
+                style_adjustment = {
+                    "Eco": 1.1,    # 10% increase
+                    "Normal": 1.0,  # No change
+                    "Sport": 0.8    # 20% decrease
+                }[driving_style]
+                
+                adjusted_prediction = prediction * temp_adjustment * style_adjustment
+                
+                # Display results
+                st.markdown("---")
+                st.markdown('<div class="prediction-box">', unsafe_allow_html=True)
+                
+                col1, col2, col3 = st.columns(3)
+                
+                with col1:
+                    st.metric("Base Prediction", f"{prediction:.0f} km")
+                
+                with col2:
+                    st.metric("Adjusted Prediction", f"{adjusted_prediction:.0f} km")
+                
+                with col3:
+                    efficiency_rating = (battery_capacity * 1000) / adjusted_prediction
+                    st.metric("Efficiency", f"{efficiency_rating:.1f} Wh/km")
+                
+                st.markdown('</div>', unsafe_allow_html=True)
+                
+                # Additional insights
+                st.subheader("📊 Insights")
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    # Range comparison chart
+                    fig = go.Figure()
+                    
+                    # Add predicted range
+                    fig.add_trace(go.Indicator(
+                        mode = "gauge+number+delta",
+                        value = adjusted_prediction,
+                        domain = {'x': [0, 1], 'y': [0, 1]},
+                        title = {'text': "Predicted Range"},
+                        gauge = {
+                            'axis': {'range': [None, 800]},
+                            'bar': {'color': "darkblue"},
+                            'steps': [
+                                {'range': [0, 300], 'color': "lightgray"},
+                                {'range': [300, 500], 'color': "gray"},
+                                {'range': [500, 800], 'color': "darkgray"}
+                            ],
+                        }
+                    ))
+                    
+                    st.plotly_chart(fig, use_container_width=True)
+                
+                with col2:
+                    # Factors affecting range
+                    factors_data = {
+                        'Factor': ['Battery Capacity', 'Efficiency', 'Temperature', 'Driving Style'],
+                        'Impact': [battery_capacity/150, (300-efficiency)/200, 
+                                 temp_adjustment, style_adjustment]
+                    }
+                    
+                    fig = px.bar(factors_data, x='Factor', y='Impact', 
+                                title="Factors Affecting Range",
+                                color='Impact', color_continuous_scale='Viridis')
+                    st.plotly_chart(fig, use_container_width=True)
+    
+    with col2:
+        st.subheader("💡 Tips to Improve Range")
+        
+        tips = [
+            "🔋 **Maintain optimal battery temperature**",
+            "🚗 **Use eco driving mode**",
+            "⚡ **Pre-condition battery before charging**",
+            "🛣️ **Plan routes with charging stations**",
+            "🌡️ **Avoid extreme temperatures**",
+            "🚦 **Smooth acceleration and braking**"
+        ]
+        
+        for tip in tips:
+            st.write(tip)
+        
+        st.subheader("📈 Real-world Ranges")
+        if predictor.df is not None:
+            ranges_by_segment = predictor.df.groupby('segment')['range_km'].mean().sort_values(ascending=False)
+            
+            fig = px.bar(ranges_by_segment, 
+                        title="Average Range by Segment",
+                        labels={'value': 'Range (km)', 'segment': 'Segment'})
+            st.plotly_chart(fig, use_container_width=True)
+
+def show_data_explorer(predictor):
+    """Interactive data exploration"""
+    st.header("📊 EV Data Explorer")
+    
+    if predictor.df is None:
+        st.warning("No data available")
+        return
+    
+    # Filters
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        selected_brands = st.multiselect(
+            "Select Brands",
+            options=predictor.df['brand'].unique(),
+            default=predictor.df['brand'].unique()[:5]
+        )
+    
+    with col2:
+        selected_segments = st.multiselect(
+            "Select Segments",
+            options=predictor.df['segment'].unique(),
+            default=predictor.df['segment'].unique()[:3]
+        )
+    
+    with col3:
+        min_range, max_range = st.slider(
+            "Range Filter (km)",
+            min_value=int(predictor.df['range_km'].min()),
+            max_value=int(predictor.df['range_km'].max()),
+            value=(200, 600)
+        )
+    
+    # Filter data
+    filtered_df = predictor.df[
+        (predictor.df['brand'].isin(selected_brands)) &
+        (predictor.df['segment'].isin(selected_segments)) &
+        (predictor.df['range_km'] >= min_range) &
+        (predictor.df['range_km'] <= max_range)
+    ]
+    
+    # Visualizations
+    tab1, tab2, tab3, tab4 = st.tabs(["Range Analysis", "Battery & Efficiency", "Performance", "Data Table"])
+    
+    with tab1:
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            # Range distribution
+            fig = px.histogram(filtered_df, x='range_km', 
+                             title="Range Distribution",
+                             nbins=30)
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            # Range by brand
+            brand_range = filtered_df.groupby('brand')['range_km'].mean().sort_values(ascending=False).head(10)
+            fig = px.bar(brand_range, title="Top 10 Brands by Average Range")
+            st.plotly_chart(fig, use_container_width=True)
+    
+    with tab2:
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            # Battery vs Range
+            fig = px.scatter(filtered_df, x='battery_capacity_kWh', y='range_km',
+                           color='segment', hover_data=['brand', 'model'],
+                           title="Battery Capacity vs Range")
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            # Efficiency vs Range
+            fig = px.scatter(filtered_df, x='efficiency_wh_per_km', y='range_km',
+                           color='drivetrain', hover_data=['brand', 'model'],
+                           title="Efficiency vs Range")
+            st.plotly_chart(fig, use_container_width=True)
+    
+    with tab3:
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            # Acceleration vs Range
+            fig = px.scatter(filtered_df, x='acceleration_0_100_s', y='range_km',
+                           color='segment', hover_data=['brand', 'model'],
+                           title="Acceleration vs Range")
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            # Top speed vs Range
+            fig = px.scatter(filtered_df, x='top_speed_kmh', y='range_km',
+                           color='drivetrain', hover_data=['brand', 'model'],
+                           title="Top Speed vs Range")
+            st.plotly_chart(fig, use_container_width=True)
+    
+    with tab4:
+        # Data table
+        st.dataframe(filtered_df[['brand', 'model', 'range_km', 'battery_capacity_kWh', 
+                                'efficiency_wh_per_km', 'segment']].sort_values('range_km', ascending=False))
+
+def show_model_insights(predictor):
+    """Model performance and insights"""
+    st.header("📈 Model Insights")
+    
+    if predictor.model_data is None:
+        st.warning("No model data available")
+        return
+    
+    st.subheader("Feature Importance")
+    
+    # Feature importance visualization
+    if hasattr(predictor.model_data['model'], 'feature_importances_'):
+        feature_importance = pd.DataFrame({
+            'feature': predictor.model_data['feature_names'],
+            'importance': predictor.model_data['model'].feature_importances_
+        }).sort_values('importance', ascending=True)
+        
+        fig = px.bar(feature_importance, x='importance', y='feature',
+                    title="Feature Importance",
+                    orientation='h')
+        st.plotly_chart(fig, use_container_width=True)
+    
+    # Insights
+    st.subheader("🔍 Key Insights")
+    
+    insights = [
+        "💡 **Battery capacity** is the strongest predictor of range",
+        "💡 **Efficiency** (Wh/km) significantly impacts real-world range",
+        "💡 **AWD vehicles** typically have slightly lower range due to higher energy consumption",
+        "💡 **Larger vehicles** (SUVs) require more energy but have larger batteries",
+        "💡 **Fast charging capability** doesn't directly affect range but improves usability"
+    ]
+    
+    for insight in insights:
+        st.write(insight)
+
+def show_comparison_page(predictor):
+    """EV comparison tool"""
+    st.header("🚗 EV Comparison")
+    
+    if predictor.df is None:
+        st.warning("No data available")
+        return
+    
+    # Select EVs to compare
+    ev_options = [f"{row['brand']} {row['model']}" for _, row in predictor.df.iterrows()]
+    
+    selected_evs = st.multiselect(
+        "Select EVs to Compare",
+        options=ev_options,
+        default=ev_options[:3] if len(ev_options) >= 3 else ev_options
+    )
+    
+    if len(selected_evs) < 2:
+        st.warning("Please select at least 2 EVs to compare")
+        return
+    
+    # Get data for selected EVs
+    comparison_data = []
+    for ev in selected_evs:
+        brand, model = ev.split(' ', 1)
+        ev_data = predictor.df[
+            (predictor.df['brand'] == brand) & 
+            (predictor.df['model'].str.contains(model))
+        ].iloc[0]
+        comparison_data.append(ev_data)
+    
+    comparison_df = pd.DataFrame(comparison_data)
+    
+    # Comparison metrics
+    metrics = ['range_km', 'battery_capacity_kWh', 'efficiency_wh_per_km', 
+               'acceleration_0_100_s', 'fast_charging_power_kw_dc']
+    
+    # Radar chart
+    st.subheader("📊 Performance Comparison")
+    
+    categories = ['Range', 'Battery', 'Efficiency', 'Acceleration', 'Charging']
+    
+    fig = go.Figure()
+    
+    for i, (_, ev) in enumerate(comparison_df.iterrows()):
+        values = [
+            ev['range_km'] / 800,  # Normalized
+            ev['battery_capacity_kWh'] / 150,  # Normalized
+            1 - (ev['efficiency_wh_per_km'] - 100) / 200,  # Inverted and normalized
+            1 - (ev['acceleration_0_100_s'] - 2) / 13,  # Inverted and normalized
+            ev['fast_charging_power_kw_dc'] / 350  # Normalized
+        ]
+        
+        fig.add_trace(go.Scatterpolar(
+            r=values + values[:1],  # Close the polygon
+            theta=categories + categories[:1],
+            fill='toself',
+            name=f"{ev['brand']} {ev['model']}"
+        ))
+    
+    fig.update_layout(
+        polar=dict(
+            radialaxis=dict(
+                visible=True,
+                range=[0, 1]
+            )),
+        showlegend=True
+    )
+    
+    st.plotly_chart(fig, use_container_width=True)
+    
+    # Detailed comparison table
+    st.subheader("📋 Detailed Specifications")
+    
+    display_columns = ['brand', 'model', 'range_km', 'battery_capacity_kWh', 
+                     'efficiency_wh_per_km', 'acceleration_0_100_s', 
+                     'fast_charging_power_kw_dc', 'drivetrain', 'segment']
+    
+    display_df = comparison_df[display_columns].reset_index(drop=True)
+    st.dataframe(display_df.style.highlight_max(axis=0, subset=['range_km', 'battery_capacity_kWh', 'fast_charging_power_kw_dc'])
+                              .highlight_min(axis=0, subset=['efficiency_wh_per_km', 'acceleration_0_100_s']))
+
+if __name__ == "__main__":
+    main()
